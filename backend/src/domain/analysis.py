@@ -71,8 +71,10 @@ def _row(raw):
     return row
 
 
-def _validate_adjustments(ledger_rows):
+def _validate_adjustments(ledger_rows, historical_lookup=None):
     adjustments = defaultdict(list)
+    # 跨批（含跨月）回查到的原核销，按 (账, 流水号) 缓存，供下面规则校验
+    external = {}
     for key, row in ledger_rows.items():
         label = f'{row["ledger"]}流水 {key}'
         original_key = row["original_key"]
@@ -81,6 +83,11 @@ def _validate_adjustments(ledger_rows):
                 raise ValueError(f"{label}为核销，原核销流水号须留空")
             continue
         original = ledger_rows.get(original_key)
+        if original is None and historical_lookup is not None:
+            found, source = historical_lookup(row["ledger"], original_key)
+            if found is not None:
+                original = found
+                external[(row["ledger"], original_key)] = (found, source)
         if original is None or original["kind"] != REDEEM:
             raise ValueError(f"{label}须引用同账中的原核销流水")
         if row["posting_date"] < original["posting_date"]:
@@ -90,7 +97,11 @@ def _validate_adjustments(ledger_rows):
         adjustments[original_key].append(row)
 
     for key, entries in adjustments.items():
-        original = ledger_rows[key]
+        original = ledger_rows.get(key)
+        if original is None:
+            # 原核销在其他在线批次或已归档档案中：只做引用关系校验，
+            # 退扣累计与冲正余额规则归属原单所在批次，不在本批重复计算
+            continue
         label = f'{original["ledger"]}原核销 {key}'
         partials = [row for row in entries if row["kind"] == PARTIAL]
         reversals = [row for row in entries if row["kind"] == REVERSE]
@@ -105,9 +116,10 @@ def _validate_adjustments(ledger_rows):
                 raise ValueError(f"{label}冲正日后仍有部分退扣")
             if reversal["amount_cents"] != remaining:
                 raise ValueError(f"{label}冲正金额须等于部分退扣后的剩余金额 {remaining} 分")
+    return external
 
 
-def validate_rows(rows):
+def validate_rows(rows, historical_lookup=None):
     """Normalize ledger cells and validate each adjustment against its source ledger."""
     ledgers = {CAMPUS: {}, CANTEEN: {}}
     validated = []
@@ -125,7 +137,7 @@ def validate_rows(rows):
     if not validated:
         raise ValueError("至少需要一行餐券流水")
     for ledger_rows in ledgers.values():
-        _validate_adjustments(ledger_rows)
+        _validate_adjustments(ledger_rows, historical_lookup)
     return validated
 
 
@@ -182,12 +194,12 @@ def _table(title, columns, rows):
     return {"title": title, "columns": [{"key": key, "label": label} for key, label in columns], "rows": rows}
 
 
-def analyze(rows, normalized_params):
+def analyze(rows, normalized_params, historical_lookup=None):
     """Return the standard batch report for the selected posting date."""
     if not isinstance(normalized_params, dict) or normalized_params.keys() - {"posting_date"}:
         raise ValueError("日终清分仅支持结算日参数")
     day = _day(normalized_params.get("posting_date", SPEC["params"][0]["default"]))
-    validated = validate_rows(rows)
+    validated = validate_rows(rows, historical_lookup)
     posting_days = {(row["ledger"], row["transaction_key"]): row["posting_date"] for row in validated}
     selected = [row for row in validated if row["posting_date"] == day]
     campus = {row["transaction_key"]: row for row in selected if row["ledger"] == CAMPUS}

@@ -2,11 +2,12 @@ import logging
 from datetime import date, timedelta
 from sqlalchemy import and_, or_, select
 from src.config.database import Session
-from src.constants.enums import Status
+from src.constants.enums import ArchiveState, Status
 from src.domain.analysis import analyze
 from src.domain.spec import SPEC
 from src.models.jobs import Delivery, Run, Schedule
 from src.models.source import Dataset
+from src.services import archives
 from src.services.audit import record
 from src.utils.exports import write_report
 from src.utils.time import now
@@ -54,18 +55,35 @@ def claim():
             job.finished_at = stamp
             record(db, 'worker', 'analysis.failed', job.id, reason=job.error)
             return None
+        # dataset 行锁与在线明细清除互斥：归档清除等清分快照取完，清分等清除提交，杜绝读漏/读重
+        dataset = db.get(Dataset, job.dataset_id, with_for_update=True)
+        if dataset is None:
+            job.status = Status.FAILED
+            job.error = '数据批次已不存在'
+            job.finished_at = stamp
+            record(db, 'worker', 'analysis.failed', job.id, reason=job.error)
+            return None
+        try:
+            records, archive = archives.load_rows_for_run(db, dataset, lock=True)
+        except archives.ArchiveUnavailable as error:
+            # 档案损坏只暂停该批，其他批次的运行照常被领取
+            job.status = Status.FAILED
+            job.error = str(error)[:500]
+            job.finished_at = stamp
+            record(db, 'worker', 'analysis.blocked', job.id, reason=job.error)
+            return None
         job.status = Status.RUNNING
         job.attempt += 1
         job.lease_until = stamp + timedelta(minutes=3)
-        records = db.get(Dataset, job.dataset_id).rows
-        return job.id, job.attempt, records, job.params
+        archive_state = archive.state if archive else ArchiveState.PENDING
+        return job.id, job.attempt, records, job.params, job.dataset_id, archive_state
 
 
 def execute(lease):
-    job_id, attempt, rows, params = lease
+    job_id, attempt, rows, params, dataset_id, archive_state = lease
     result = export = failure = None
     try:
-        result = analyze(rows, params)
+        result = analyze(rows, params, historical_lookup=_lookup(dataset_id))
         export = write_report(job_id, attempt, result)
     except ValueError as error:
         failure = str(error)[:500]
@@ -82,7 +100,8 @@ def execute(lease):
         job.result = None if failure else result
         job.export_file = export
         job.error = failure
-        record(db, 'worker', f'analysis.{job.status}', job.id, attempt=attempt, reason=failure)
+        record(db, 'worker', f'analysis.{job.status}', job.id, attempt=attempt,
+               reason=failure, archive_state=archive_state)
         if job.schedule_id:
             plan = db.get(Schedule, job.schedule_id)
             ready = not failure and result.get('ready', True)
@@ -90,3 +109,12 @@ def execute(lease):
             receipt = Delivery(run_id=job.id, recipient=plan.recipient, state='delivered' if ready else 'blocked', detail=detail[:500])
             db.add(receipt)
             record(db, 'worker', f'delivery.{receipt.state}', job.id, recipient=plan.recipient)
+
+
+def _lookup(dataset_id):
+    """跨批回查原核销（含跨月退扣）：在线批次与已封档档案都可命中。"""
+    def resolve(ledger, original_key):
+        with Session.begin() as db:
+            row, source = archives.find_historical_rows(db, ledger, original_key, dataset_id)
+        return row, source
+    return resolve

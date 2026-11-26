@@ -4,9 +4,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from src.config.database import connection
 from src.config.settings import ARTIFACTS
-from src.constants.enums import Review, Role, Status
+from src.constants.enums import ArchiveState, Review, Role, Status
 from src.controllers.auth import allow, current
 from src.domain.spec import SPEC
+from src.models.archive import Archive
 from src.models.identity import User
 from src.models.jobs import Run
 from src.models.source import Dataset
@@ -36,6 +37,9 @@ def create(body: RunRequest, db: Session = Depends(connection),
            actor: User = Depends(allow(Role.ADMIN, Role.ANALYST))):
     if not db.get(Dataset, body.dataset_id):
         raise HTTPException(404, '找不到指定的数据批次')
+    archive = db.scalar(select(Archive).where(Archive.dataset_id == body.dataset_id))
+    if archive and archive.state == ArchiveState.CORRUPT:
+        raise HTTPException(409, '该批档案损坏，已暂停清分；请重传相同双账修复原批后再运行')
     item = Run(name=body.name, dataset_id=body.dataset_id, params=normalize_params(body.params), author=actor.username)
     db.add(item)
     db.flush()

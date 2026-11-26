@@ -1,0 +1,6 @@
+# 本地测试依赖（容器运行时不需要）。
+# 本机无 PostgreSQL/Redis 时，测试通过 SQLite 临时库与临时档案目录隔离运行：
+#   DATABASE_URL=sqlite:////tmp/ag.db JWT_SECRET=dev ARTIFACT_DIR=/tmp/ag-art SEED_DEMO=false \
+#     python -m pytest tests/ -q
+pytest>=8
+httpx>=0.27

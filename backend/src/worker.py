@@ -1,6 +1,7 @@
 import logging
 import time
 from pathlib import Path
+from src.services.archives import advance_archive, claim_archive
 from src.services.execution import claim, execute, materialize_due
 from src.utils.wakeup import wait
 
@@ -13,6 +14,12 @@ def main():
     while True:
         try:
             materialize_due()
+            archive_lease = claim_archive()
+            heartbeat.touch()
+            if archive_lease:
+                advance_archive(archive_lease)
+                heartbeat.touch()
+                continue
             lease = claim()
             heartbeat.touch()
             if lease:

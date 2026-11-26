@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from src.domain.demo import demo_rows
 from src.domain.spec import SPEC
 from src.models.source import Dataset
+from src.services import archives
 
 
 def checksum(rows):
@@ -19,7 +20,17 @@ def save(db, name, filename, rows, actor):
     lookup = select(Dataset).where(Dataset.name == name, Dataset.checksum == signature)
     existing = db.scalar(lookup)
     if existing:
-        return existing, False
+        # 重传相同双账：同名同指纹即同一批号，绝不另建批次。
+        # 在线明细可能已被归档清除，或档案已损坏——复原行并修复原批档案，
+        # 修好后沿用原批号继续清分。
+        repaired = False
+        if not existing.rows:
+            existing.rows = rows
+            existing.row_count = len(rows)
+            repaired = True
+        if archives.repair_from_upload(db, existing) is not None:
+            repaired = True
+        return existing, False, repaired
     dataset = Dataset(name=name, filename=filename, checksum=signature, rows=rows,
                       row_count=len(rows), author=actor)
     try:
@@ -29,9 +40,16 @@ def save(db, name, filename, rows, actor):
     except IntegrityError:
         existing = db.scalar(lookup.with_for_update())
         if existing:
-            return existing, False
+            repaired = False
+            if not existing.rows:
+                existing.rows = rows
+                existing.row_count = len(rows)
+                repaired = True
+            if archives.repair_from_upload(db, existing) is not None:
+                repaired = True
+            return existing, False, repaired
         raise
-    return dataset, True
+    return dataset, True, False
 
 
 def template():

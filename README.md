@@ -14,6 +14,7 @@
 |---|---|
 | 结算总览 | 查阅业务口径、当班流程及最新运行。主管可以核对审计记录。 |
 | 双账明细 | 下载「青禾大学餐券双账_20261119-20.csv」并核对字段。分析员可导入 UTF-8 CSV，保留数据指纹和原始行。 |
+| 档案归档 | 把历史双账整批归档，清分仍用原批号。逐笔核对通过后才清除在线明细，支持中断续跑与重传修复。 |
 | 日终清分 | 选择批次和参数并提交后台计算，可从运行列表追踪状态。 |
 | 清分结果 | 查看业务指标、证据表和解释，通过来源链接回查数据。 |
 | 结算复核 | 查看待处理或已完成记录。复核主管可提交结算复核及依据。 |
@@ -54,6 +55,15 @@ docker compose exec -T backend python -m scripts.seed_demo
 - 各账按自身校区与档口组归集，交叉表分别与原始行计算的校区、档口组和全账合计勾稽。差额统一为校园券账减食堂核销账。
 - 存在入账记录、双账无缺失和差异且勾稽成立时才通过结算检查。单笔异常即使在汇总中抵消，仍会阻断结算。
 
+## 历史双账归档
+
+- 整批归档以原数据批次（原批号）为单位，一个批次只有一条 `archives` 记录，状态为 `待归档 → 归档中 → 已归档待核对 → 已核对待清除 → 在线已清除`，损坏进入 `档案损坏`。
+- 归档按块写入共享卷档案（manifest + 逐行哈希 + 整体 SHA-256），凭数据库游标断点续跑，中断后重跑不重复归档；暂存丢失或写坏会自愈为全量重建。
+- 主管在「档案归档」重新打开档案逐笔核对：逐行哈希、行数与整体指纹全部一致才能进入清除；核对无误后在线明细才不再保留。清除与清分领取都对批次加行锁，并发时双账不会读漏或读重。
+- 在线明细清除后，清分自动改从档案读取并先做完整性校验。档案损坏只暂停该批清分，其他批次照跑；重传相同双账（同名同指纹去重）会复原在线明细并修复原批，不另建批次，修好后用原批号继续清分。
+- 跨月退扣与冲正引用的原核销若已归档到其他批次，清分会跨在线批次与已封档档案回查原单；其他批次档案损坏时跳过坏档继续查找。
+
+
 ## 本地开发
 
 | 组件 | 实现 |
@@ -66,3 +76,5 @@ docker compose exec -T backend python -m scripts.seed_demo
 改动前端后执行 `docker compose up -d --build frontend`。改动接口或算法后执行 `docker compose up -d --build backend worker`，再刷新浏览器。如需保留数据，停止时执行 `docker compose down`。使用 `docker compose down -v --remove-orphans` 会清除该项目的数据库、Redis 和报表卷。
 
 `.env.example` 中的 `COMPOSE_PROJECT_NAME`、`FRONTEND_PORT`、`BACKEND_PORT`、`DB_PORT`、`APP_SUBNET` 控制项目隔离。`DB_PASSWORD`、`JWT_SECRET` 和 `SEED_DEMO` 为本机演示默认设置。后端 `constants/enums.py` 与前端 `src/constants/enums.js` 保持角色、运行状态和复核状态一致。项目许可证见 `LICENSE`。
+
+归档与清分的后端测试位于 `backend/tests/`，依赖见 `backend/requirements-dev.txt`。本机没有 PostgreSQL/Redis 时，可用 SQLite 临时库与临时档案目录运行：`DATABASE_URL=sqlite:////tmp/ag.db JWT_SECRET=dev ARTIFACT_DIR=/tmp/ag-art SEED_DEMO=false python -m pytest tests/ -q`，覆盖断点续跑、逐笔核对、损坏隔离、重传修复、跨月回查与并发不重不漏。

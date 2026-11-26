@@ -27,3 +27,19 @@ def schedule(item):
 def delivery(item):
     return {'id': item.id, 'run_id': item.run_id, 'recipient': item.recipient,
             'state': item.state, 'detail': item.detail, 'created_at': iso(item.created_at)}
+
+
+def archive(item, dataset=None, detail=False):
+    view = {
+        'id': item.id, 'dataset_id': item.dataset_id, 'state': item.state,
+        'archive_file': item.archive_file, 'cursor': item.cursor, 'row_count': item.row_count,
+        'checksum': item.checksum, 'error': item.error, 'attempt': item.attempt,
+        'author': item.author, 'created_at': iso(item.created_at), 'updated_at': iso(item.updated_at),
+        'archived_at': iso(item.archived_at), 'verified_at': iso(item.verified_at),
+        'purged_at': iso(item.purged_at),
+        'dataset_name': dataset.name if dataset else None,
+        'online_rows': len(dataset.rows) if dataset else 0,
+    }
+    if detail:
+        view['verification'] = item.verification
+    return view

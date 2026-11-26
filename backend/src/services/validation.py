@@ -44,7 +44,7 @@ def cell(field, raw):
     return value
 
 
-def parse_rows(text):
+def parse_rows(text, historical_lookup=None):
     reader = csv.DictReader(io.StringIO(text.removeprefix('\ufeff'), newline=''), strict=True)
     fields = SPEC['fields']
     keys = {field['key'] for field in fields}
@@ -68,7 +68,9 @@ def parse_rows(text):
     if not rows:
         raise ValueError('CSV 至少需要一行有效数据')
     if hasattr(analysis, 'validate_rows'):
-        analysis.validate_rows(rows)
+        # 传入跨批回查后，原核销已在其他在线批次或已归档档案中的退扣/冲正可通过导入校验；
+        # 不传回查时保持严格口径（原单必须在本文件内），与历史行为一致。
+        analysis.validate_rows(rows, historical_lookup)
     return rows
 
 

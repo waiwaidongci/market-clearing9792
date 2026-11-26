@@ -47,7 +47,7 @@ SPEC = {
     "decision": "结算复核",
     "action": "提交复核决定",
     "modes": ["确认入账", "退回补账", "暂缓结算"],
-    "pages": ["结算总览", "双账明细", "日终清分", "清分结果", "结算复核", "结算交付"],
+    "pages": ["结算总览", "双账明细", "档案归档", "日终清分", "清分结果", "结算复核", "结算交付"],
     "fields": [
         {"key": "ledger", "label": "记账来源", "type": "select", "required": True, "options": [CAMPUS, CANTEEN]},
         {"key": "transaction_key", "label": "流水号", "type": "string", "required": True, "max_length": 100},

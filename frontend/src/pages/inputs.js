@@ -1,6 +1,7 @@
 import {feedback, field} from '../components/common/fields.js';
-import {empty, panel} from '../components/common/panels.js';
+import {empty, panel, pill} from '../components/common/panels.js';
 import {table} from '../components/common/table.js';
+import {ARCHIVE} from '../constants/enums.js';
 import {handler} from '../hooks/action.js';
 import {session} from '../stores/session.js';
 import {workspace} from '../stores/workspace.js';
@@ -8,11 +9,12 @@ import {button, el, link, p} from '../utils/dom.js';
 import {date} from '../utils/format.js';
 
 export async function inputs(route, refresh) {
-  const {spec,datasets} = workspace;
+  const {spec,datasets,archives} = workspace;
   const selected = datasets.find(item => item.id === route.id) || datasets[0];
   const error = feedback();
   const sample = button('下载示例 CSV', {class:'quiet',onClick:event=>handler(sample,error,()=>workspace.download('/template',spec.sample_name))(event)});
   const detail = selected && await workspace.getDataset(selected.id,route.offset);
+  const archive = selected && archives.find(item => item.dataset_id === selected.id);
   const columns = spec.fields.map(field => ({key:field.key,label:field.label}));
   const preview = detail ? panel('批次明细', el('div',{class:'actions'},
     el('label',{for:'dataset-id',class:'sr'}, '选择数据批次'),
@@ -20,8 +22,12 @@ export async function inputs(route, refresh) {
       datasets.map(item=>el('option',{value:item.id,selected:item.id === selected.id}, item.name))),
     link('使用此批次运行',`#run/${detail.id}`,{class:'quiet'})),
     p(`${detail.filename} · ${detail.row_count} 行 · ${date(detail.created_at)}`,'filename'),
-    table(columns,detail.rows,{caption:'批次明细',pageSize:16}),
-    el('div',{class:'pagination'},
+    archive && el('div',{class:'actions'}, pill(ARCHIVE[archive.state] || archive.state, archive.state),
+      link('打开档案',`#archives`,{class:'quiet'})),
+    detail.rows.length
+      ? table(columns,detail.rows,{caption:'批次明细',pageSize:16})
+      : empty('在线明细已清除，清分从档案读取；可在「档案归档」核对或重传修复。','#archives','打开档案'),
+    detail.rows.length > 16 && el('div',{class:'pagination'},
       route.offset > 0 && link('上一批明细',`#inputs/${detail.id}/${Math.max(0,route.offset-16)}`,{class:'quiet'}),
       p(`${detail.rows.length ? route.offset+1 : route.offset}–${route.offset+detail.rows.length} / ${detail.row_count}`),
       route.offset+16 < detail.row_count && link('下一批明细',`#inputs/${detail.id}/${route.offset+16}`,{class:'quiet'})))

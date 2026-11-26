@@ -13,6 +13,7 @@ from src.services.audit import record
 from src.services.datasets import save, template
 from src.services.validation import parse_rows
 from src.utils import views
+from src.utils.wakeup import wake
 
 router = APIRouter()
 
@@ -46,9 +47,16 @@ def details(dataset_id: int, offset: int = Query(0, ge=0), limit: int = Query(16
 @router.post('/datasets', status_code=201)
 def upload(body: Upload, db: Session = Depends(connection),
            actor: User = Depends(allow(Role.ADMIN, Role.ANALYST))):
-    rows = parse_rows(body.csv_text)
-    item, created = save(db, body.name, body.filename, rows, actor.username)
+    # 允许只含跨月退扣/冲正的文件：原核销可能已在其他在线批次或已归档档案中
+    from src.services import archives
+    rows = parse_rows(body.csv_text, historical_lookup=lambda ledger, key:
+                      archives.find_historical_rows(db, ledger, key, exclude_dataset_id=-1))
+    item, created, repaired = save(db, body.name, body.filename, rows, actor.username)
     if created:
         record(db, actor.username, 'dataset.imported', item.id, rows=item.row_count)
+    elif repaired:
+        record(db, actor.username, 'dataset.repaired', item.id, rows=item.row_count, checksum=item.checksum)
     db.commit()
-    return {**views.dataset(item), 'created': created}
+    if repaired:
+        wake()
+    return {**views.dataset(item), 'created': created, 'repaired': repaired}
